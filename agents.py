@@ -10,8 +10,8 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"]
-FALLBACK = "llama-3.1-8b-instant"
+MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3-32b", "meta-llama/llama-4-scout-17b-16e-instruct"]
+FALLBACK = "openai/gpt-oss-20b"
 _LAST_CALL = [0.0]
 
 REQ = ["invoice_id", "branch", "city", "customer_type", "gender", "product_line", "unit_price", "quantity", "tax_5",
@@ -502,3 +502,59 @@ def run_pipeline(df_raw, llm, params=None, progress=None):
             "profit": profit, "summary": summary, "report_md": ReportingAgent.report_md(res, kpis, srep, extra, profit, summary),
             "context": ReportingAgent.context(res, kpis, extra, profit),
             "llm_errors": list(dict.fromkeys(llm.errors)), "llm_calls": llm.calls}
+from sklearn.ensemble import IsolationForest
+from sklearn.linear_model import LinearRegression
+
+
+def run_ml_and_forecast(df, contamination=0.03, forecast_days=14):
+    res = {"ml_anomalies": pd.DataFrame(), "forecast_df": pd.DataFrame()}
+
+    # 1. Deteksi Anomali Machine Learning (Isolation Forest)
+    num_cols = [
+        c
+        for c in ["unit_price", "quantity", "total", "gross_income", "rating"]
+        if c in df.columns
+    ]
+    if len(num_cols) >= 2 and len(df) >= 10:
+        iso = IsolationForest(contamination=contamination, random_state=42)
+        preds = iso.fit_predict(df[num_cols].fillna(0))
+        res["ml_anomalies"] = df[preds == -1].copy()
+
+    # 2. Prediksi Penjualan Harian (Linear Forecasting)
+    if "date" in df.columns and "total" in df.columns:
+        temp = df.copy()
+        temp["date_dt"] = pd.to_datetime(temp["date"], errors="coerce")
+        daily = (
+            temp.dropna(subset=["date_dt"])
+            .groupby("date_dt")["total"]
+            .sum()
+            .reset_index()
+            .sort_values("date_dt")
+        )
+        if len(daily) >= 5:
+            daily["day_idx"] = np.arange(len(daily))
+            model = LinearRegression().fit(daily[["day_idx"]], daily["total"])
+            last_date = daily["date_dt"].max()
+            future_dates = pd.date_range(
+                last_date + pd.Timedelta(days=1), periods=forecast_days
+            )
+            future_idx = np.arange(
+                len(daily), len(daily) + forecast_days
+            ).reshape(-1, 1)
+            future_pred = np.maximum(0, model.predict(future_idx))
+
+            hist_part = pd.DataFrame({
+                "Tanggal": daily["date_dt"],
+                "Penjualan": daily["total"],
+                "Tipe": "Aktual",
+            })
+            fore_part = pd.DataFrame({
+                "Tanggal": future_dates,
+                "Penjualan": future_pred,
+                "Tipe": "Prediksi (Forecast)",
+            })
+            res["forecast_df"] = pd.concat(
+                [hist_part, fore_part], ignore_index=True
+            )
+
+    return res

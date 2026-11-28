@@ -144,6 +144,8 @@ with st.sidebar:
     c1, c2 = st.columns(2)
     open_h = c1.number_input("Jam buka", 0, 23, 10)
     close_h = c2.number_input("Jam tutup", 1, 24, 21)
+    contamination = st.sidebar.slider("Sensitivitas Anomali ML (Isolation Forest)", 0.01, 0.10, 0.03, 0.01)
+    forecast_days = st.sidebar.slider("Horizon Prediksi Penjualan (Hari)", 7, 30, 14)   
     st.divider()
     up = st.file_uploader("Unggah file lain (opsional)", type=["csv", "xlsx"])
     reload_btn = st.button("🔄 Muat Ulang Dataset Repository")
@@ -348,3 +350,29 @@ with tab5:
     e[2].download_button("⬇️ Seluruh hasil (CSV)", res.to_csv(index=False).encode("utf-8-sig"), "hasil_audit_lengkap.csv", "text/csv")
     with st.expander("Pratinjau laporan"):
         st.markdown(r["report_md"])
+st.divider()
+ml_res = ag.run_ml_and_forecast(
+    res, contamination=contamination, forecast_days=forecast_days
+)
+
+st.subheader("Deteksi Anomali Machine Learning (Isolation Forest)")
+st.write(
+    f"Ditemukan **{len(ml_res['ml_anomalies'])}** transaksi anomali"
+    " berdasarkan pola multivariat."
+)
+if not ml_res["ml_anomalies"].empty:
+  st.dataframe(ml_res["ml_anomalies"].head(20), use_container_width=True)
+
+st.subheader(f"Prediksi Penjualan {forecast_days} Hari Ke Depan")
+if not ml_res["forecast_df"].empty:
+  fig_fc = px.line(
+      ml_res["forecast_df"],
+      x="Tanggal",
+      y="Penjualan",
+      color="Tipe",
+      color_discrete_map={
+          "Aktual": "#6B1D2F",
+          "Prediksi (Forecast)": "#C9A24B",
+      },
+  )
+  st.plotly_chart(fig_fc, use_container_width=True)
